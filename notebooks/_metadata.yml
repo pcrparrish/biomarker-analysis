@@ -1,0 +1,25 @@
+# Shared front-matter defaults for the notebooks in this directory (applied
+# recursively). Individual .qmd files can override any of these, and keep their
+# own `title` (and `params`/toggles where relevant).
+author: "Phoebe Parrish (phoebe.parrish@pfizer.com)"
+date: now
+date-format: "YYYY-MM-DD HH:mm:ss z"
+lang: en-US
+format:
+  html:
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show code"
+    fig-caption: true
+    toc: true
+    toc-depth: 4
+    number-sections: true
+    theme: default
+    df-print: kable
+    toc-float: true
+editor: source
+editor_options:
+  chunk_output_type: console
+execute:
+  message: false
+  warning: false
