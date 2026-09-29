@@ -1,0 +1,11 @@
+# Marks the repository as a Quarto project so directory-level _metadata.yml
+# files (e.g. notebooks/_metadata.yml) are inherited by every notebook in the
+# tree, including future ones. `type: default` keeps rendered output next to
+# each source file (no output-dir), so the versioned render scripts still work.
+project:
+  type: default
+  # Limit a bare `quarto render` to the analysis notebooks, so it won't sweep up
+  # root-level markdown (README.md, AGENTS.md, ...). Single-file renders are
+  # unaffected.
+  render:
+    - notebooks/**/*.qmd
