@@ -1,0 +1,315 @@
+---
+title: "SYNLUNG101: Whole Exome Sequencing (WES) Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
+shown here is 100% computer-generated and contains **no real patient information
+and no proprietary trial data**. Deterministic response and resistance signals
+are injected so the demonstration outputs contain non-degenerate, significant
+findings.
+:::
+
+## Overview
+
+Baseline tumor whole exome sequencing (WES) characterizes the somatic mutation
+landscape and its association with response to SYN-101:
+
+- **Mutation landscape** — driver prevalence, oncoprint, tumor mutational burden
+  (TMB), and MSI.
+- **Co-mutation** — STK11 / KEAP1 co-mutation in KRAS-mutant tumors.
+- **Association with efficacy** — Firth-penalized logistic regression of mutation
+  status vs. objective response, and PFS by KRAS G12C / STK11 status.
+
+The synthetic WES data are provided as tidy tables: a MAF-like variant table
+(one row per variant), a copy-number table, and a per-subject TMB / MSI table.
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(gt)
+library(gtsummary)
+here::i_am("notebooks/ngs/wes.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+arm_pal <- c(`SYN-101` = "#762A83", Docetaxel = "#1B7837")
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B", NE = "grey70")
+mut_pal <- c(Missense = "#1B9E77", Nonsense = "#D95F02", Frameshift = "#7570B3",
+             `Splice site` = "#E7298A", `In-frame indel` = "#66A61E")
+impact_keep <- c("HIGH", "MODERATE")
+```
+
+```{r}
+#| label: generate-parse
+cohort <- make_nsclc_cohort()
+wes <- make_synthetic_wes(cohort)
+
+subject_df <- cohort$adsl |>
+  mutate(response = factor(response,
+                           levels = c("Non-responder", "Responder", "NE")),
+         ARM = factor(ARM, levels = c("SYN-101", "Docetaxel")))
+
+# Variant table (one row per variant); type the ordered factors and attach arm.
+variants <- wes$variants |>
+  mutate(impact = factor(impact, levels = c("HIGH", "MODERATE", "LOW")),
+         mutation_type = factor(mutation_type, levels = names(mut_pal))) |>
+  left_join(distinct(subject_df, SUBJID, ARM), join_by(SUBJID))
+
+# Key mutations: somatic, high/moderate impact.
+key_mutations <- variants |>
+  filter(somatic_status == "somatic", impact %in% impact_keep)
+
+# Sample-level TMB and MSI.
+tmb <- wes$sample |> select(SUBJID, tmb)
+msi <- wes$sample |> select(SUBJID, msi)
+```
+
+## Mutation landscape
+
+### Sample summary
+
+```{r}
+#| label: sample-summary
+subject_df |>
+  select(ARM, histology, smoking, response) |>
+  tbl_summary(by = ARM,
+              label = list(histology ~ "Histology", smoking ~ "Smoking status",
+                           response ~ "Best response")) |>
+  add_overall() |>
+  modify_caption("**WES biomarker sample summary by arm**") |>
+  add_version_caption_table(run_stamp)
+```
+
+### Driver mutation prevalence by arm
+
+```{r}
+#| label: driver-prevalence
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "Percent of subjects with a somatic high/moderate-impact mutation per gene, by treatment arm."
+n_by_arm <- subject_df |> summarise(n_total = n(), .by = ARM)
+
+prev <- key_mutations |>
+  distinct(SUBJID, ARM, gene) |>
+  summarise(n_mutated = n(), .by = c(ARM, gene)) |>
+  left_join(n_by_arm, join_by(ARM)) |>
+  mutate(pct = 100 * n_mutated / n_total)
+
+p <- prev |>
+  ggplot(aes(fct_reorder(gene, pct, .fun = max, .desc = TRUE), pct, fill = ARM)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  scale_fill_manual(values = arm_pal) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
+  labs(title = "Driver mutation prevalence by arm", x = "Gene",
+       y = "% mutated", fill = "Arm") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+### Oncoprint of driver alterations
+
+```{r}
+#| label: oncoprint
+#| fig-width: 10
+#| fig-height: 5
+#| fig-cap: "Somatic driver alterations per subject, colored by mutation type, faceted by arm. Highest-impact call retained per subject-gene."
+gene_order <- key_mutations |>
+  distinct(SUBJID, gene) |> count(gene) |> arrange(n) |> pull(gene)
+
+onco_df <- key_mutations |>
+  slice_min(as.integer(impact), n = 1, by = c(SUBJID, gene), with_ties = FALSE) |>
+  mutate(gene = factor(gene, levels = gene_order))
+
+p <- onco_df |>
+  ggplot(aes(SUBJID, gene, fill = mutation_type)) +
+  geom_tile(color = "white", linewidth = 0.2) +
+  scale_fill_manual(values = mut_pal, na.value = "grey70", name = "Mutation type") +
+  facet_grid(cols = vars(ARM), scales = "free_x", space = "free_x") +
+  labs(title = "Driver alteration oncoprint", x = "Subject", y = "Gene") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+add_version_caption(p, run_stamp)
+```
+
+### Tumor mutational burden
+
+```{r}
+#| label: tmb
+#| fig-width: 7
+#| fig-height: 5
+#| fig-cap: "TMB by arm, jittered points colored by response. N per arm annotated."
+df4tmb <- subject_df |> inner_join(tmb, join_by(SUBJID))
+
+p <- df4tmb |>
+  ggplot(aes(ARM, tmb)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 2, alpha = 0.6) +
+  scale_color_manual(values = resp_pal, na.value = "grey70") +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12))) +
+  labs(title = "Tumor mutational burden by arm", x = "Arm",
+       y = "TMB (mutations/Mb)", color = "Response")
+add_count_label(p) |> add_version_caption(run_stamp)
+```
+
+```{r}
+#| label: msi
+msi |>
+  count(msi, name = "n") |>
+  mutate(pct = sprintf("%.1f%%", 100 * n / sum(n))) |>
+  rename(`MSI status` = msi, N = n, `%` = pct) |>
+  gt() |>
+  tab_header(title = "Microsatellite instability status") |>
+  add_version_caption_table(run_stamp)
+```
+
+## Co-mutation
+
+```{r}
+#| label: comutation
+#| fig-width: 7
+#| fig-height: 5
+#| fig-cap: "STK11 and KEAP1 co-mutation frequency by KRAS G12C status (from the shared cohort genotype)."
+comut <- subject_df |>
+  mutate(kras = if_else(kras_g12c == "Mutant", "KRAS G12C", "KRAS G12C WT"),
+         kras = factor(kras, levels = c("KRAS G12C WT", "KRAS G12C"))) |>
+  summarise(STK11 = 100 * mean(stk11_mut == "Mutant"),
+            KEAP1 = 100 * mean(keap1_mut == "Mutant"),
+            .by = kras) |>
+  pivot_longer(c(STK11, KEAP1), names_to = "gene", values_to = "pct")
+
+p <- comut |>
+  ggplot(aes(gene, pct, fill = kras)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)),
+            position = position_dodge(width = 0.8), vjust = -0.3, size = 3) +
+  scale_fill_manual(values = c(`KRAS G12C` = "#1F78B4", `KRAS G12C WT` = "grey60")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "STK11 / KEAP1 co-mutation by KRAS G12C status",
+       x = "Co-mutated gene", y = "% mutated", fill = NULL)
+add_version_caption(p, run_stamp)
+```
+
+## Association with efficacy
+
+### Mutation vs. objective response (Firth logistic regression)
+
+```{r}
+#| label: firth-forest
+#| fig-width: 8
+#| fig-height: 5
+#| fig-cap: "Odds ratio (Firth-penalized, adjusted for arm) for objective response by mutation status. Vertical line at OR=1."
+orr_df <- subject_df |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  mutate(responder01 = as.integer(response == "Responder"))
+
+kras_g12c_ids <- variants |>
+  filter(gene == "KRAS", protein_change == "p.G12C") |>
+  pull(SUBJID) |> unique()
+key_ids <- function(g) key_mutations |> filter(gene == g) |> pull(SUBJID) |> unique()
+
+feature_ids <- list(
+  `KRAS G12C` = kras_g12c_ids,
+  TP53 = key_ids("TP53"), STK11 = key_ids("STK11"), KEAP1 = key_ids("KEAP1"),
+  EGFR = key_ids("EGFR"), NF1 = key_ids("NF1")
+)
+
+orr_res <- purrr::imap_dfr(feature_ids, function(ids, feat) {
+  d <- orr_df |> mutate(mut = as.integer(SUBJID %in% ids))
+  if (sum(d$mut) < 3 || sum(d$mut) > nrow(d) - 3) return(NULL)
+  fit <- logistf::logistf(responder01 ~ mut + ARMCD, data = d)
+  i <- which(names(coef(fit)) == "mut")
+  tibble(feature = feat, estimate = exp(coef(fit)[i]),
+         conf.low = exp(fit$ci.lower[i]), conf.high = exp(fit$ci.upper[i]),
+         p.value = fit$prob[i])
+})
+
+p <- orr_res |>
+  ggplot(aes(estimate, fct_reorder(feature, estimate))) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = 0.2) +
+  geom_point(size = 2.5, color = "#1F78B4") +
+  scale_x_log10() +
+  labs(title = "Association of mutation status with objective response",
+       x = "Odds ratio [95% CI] (log scale)", y = NULL)
+add_version_caption(p, run_stamp)
+```
+
+```{r}
+#| label: firth-table
+orr_res |>
+  transmute(Feature = feature,
+            `OR [95% CI]` = sprintf("%.2f [%.2f, %.2f]", estimate, conf.low, conf.high),
+            `p-value` = fmt_sig(p.value)) |>
+  arrange(desc(as.numeric(str_extract(`OR [95% CI]`, "^[0-9.]+")))) |>
+  gt() |>
+  tab_header(title = "Mutation vs. objective response",
+             subtitle = "Firth-penalized logistic regression, adjusted for arm") |>
+  add_version_caption_table(run_stamp)
+```
+
+### PFS by KRAS G12C and STK11 status
+
+```{r}
+#| label: km-kras
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "PFS by KRAS G12C status (log-rank p; log-log 95% CI)."
+pfs <- cohort$adtte |>
+  filter(PARAMCD == "PFS") |>
+  transmute(SUBJID, pfs_time = AVAL, pfs_event = 1L - CNSR)
+
+km_kras <- subject_df |>
+  inner_join(pfs, join_by(SUBJID)) |>
+  mutate(KRAS = if_else(kras_g12c == "Mutant", "KRAS G12C", "KRAS G12C WT"),
+         KRAS = factor(KRAS, levels = c("KRAS G12C WT", "KRAS G12C")))
+
+fit <- survminer::surv_fit(survival::Surv(pfs_time, pfs_event) ~ KRAS,
+                           data = km_kras, conf.type = "log-log")
+sp <- survminer::ggsurvplot(
+  fit, data = km_kras, palette = c("grey50", "#1F78B4"),
+  risk.table = TRUE, pval = TRUE, xlab = "Months", legend.title = "KRAS status",
+  pval.coord = c(0.75 * max(km_kras$pfs_time), 0.95),
+  legend.labs = levels(km_kras$KRAS),
+  title = sprintf("PFS by KRAS G12C status (N=%d)", nrow(km_kras))
+)
+add_version_caption_surv(sp, run_stamp)
+```
+
+```{r}
+#| label: km-stk11
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "PFS by STK11 status (log-rank p; log-log 95% CI)."
+km_stk11 <- subject_df |>
+  inner_join(pfs, join_by(SUBJID)) |>
+  mutate(STK11 = if_else(stk11_mut == "Mutant", "STK11 mutant", "STK11 WT"),
+         STK11 = factor(STK11, levels = c("STK11 WT", "STK11 mutant")))
+
+fit <- survminer::surv_fit(survival::Surv(pfs_time, pfs_event) ~ STK11,
+                           data = km_stk11, conf.type = "log-log")
+sp <- survminer::ggsurvplot(
+  fit, data = km_stk11, palette = c("grey50", "#E31A1C"),
+  risk.table = TRUE, pval = TRUE, xlab = "Months", legend.title = "STK11 status",
+  pval.coord = c(0.75 * max(km_stk11$pfs_time), 0.95),
+  legend.labs = levels(km_stk11$STK11),
+  title = sprintf("PFS by STK11 status (N=%d)", nrow(km_stk11))
+)
+add_version_caption_surv(sp, run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```

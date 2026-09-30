@@ -109,7 +109,6 @@ ggplot(penguins, aes(x = flipper_length_mm, y = body_mass_g, color = species)) +
 - Keep `execute:` set to `message: false` and `warning: false` for analysis chunks; enable messages only for setup/provenance chunks.
 - Begin reports with a setup chunk that loads libraries, sets the file path anchor (`here::i_am()`), sources `common.R`, and inherits the global ggplot theme.
 - Document data sources in-report (paths + checksums + timestamps) before presenting results.
-- When creating a new `.qmd` authored by the repository owner, add an **AI-Assisted Code** callout at the top (immediately after the YAML frontmatter): a `::: callout-note` titled `## AI-Assisted Code` reading "The code in this analysis was generated with AI assistance. All AI-generated code will be reviewed and validated for formal outputs." Do not add it to colleague-authored notebooks (see below).
 
 ## Colleague-Authored Notebooks
 

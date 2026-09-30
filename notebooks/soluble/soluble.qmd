@@ -1,0 +1,165 @@
+---
+title: "SYNLUNG101: Soluble Biomarker Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
+shown here is 100% computer-generated and contains **no real patient information
+and no proprietary trial data**. Deterministic response signals are injected so
+the demonstration outputs contain non-degenerate, significant findings.
+:::
+
+## Overview
+
+Serum soluble analytes are profiled longitudinally as pharmacodynamic and
+tumor-burden markers:
+
+- **Longitudinal concentrations** — analyte trajectories over the first cycles.
+- **Change from baseline** — log2 fold-change by visit and response.
+- **Paired on-treatment change** — Wilcoxon signed-rank (baseline vs. C3D1).
+- **Association with response** — on-treatment change by response (Mann-Whitney).
+
+Tumor-burden markers (CEA, CYFRA 21-1) and IL-8 decline in responders; HGF and
+IL-6 rise in non-responders.
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(gt)
+here::i_am("notebooks/soluble/soluble.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B")
+```
+
+```{r}
+#| label: generate-data
+cohort <- make_nsclc_cohort()
+soluble <- make_synthetic_soluble(cohort) |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  mutate(response = factor(response, levels = c("Non-responder", "Responder")))
+
+# Baseline (C1D1) per subject and analyte; fold-change relative to baseline.
+baseline <- soluble |>
+  filter(visit == "C1D1") |>
+  select(SUBJID, analyte, conc0 = concentration)
+
+soluble <- soluble |>
+  left_join(baseline, join_by(SUBJID, analyte)) |>
+  mutate(log2_fc = log2(concentration / conc0))
+```
+
+## Longitudinal concentrations
+
+```{r}
+#| label: longitudinal
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "Per-subject analyte concentrations (log scale) with median trajectory per response group, faceted by analyte."
+p <- soluble |>
+  ggplot(aes(visit, concentration, color = response)) +
+  geom_line(aes(group = SUBJID), alpha = 0.12) +
+  stat_summary(aes(group = response), fun = median, geom = "line",
+               linewidth = 1.1, linetype = "longdash") +
+  scale_color_manual(values = resp_pal) +
+  scale_y_log10() +
+  facet_wrap(vars(analyte), scales = "free_y") +
+  labs(title = "Soluble analyte concentrations over time",
+       x = "Visit", y = "Concentration (log scale)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+## Change from baseline
+
+```{r}
+#| label: fold-change
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "Log2 fold-change from baseline by visit and response, faceted by analyte. Dashed line = no change."
+p <- soluble |>
+  filter(visit != "C1D1") |>
+  ggplot(aes(visit, log2_fc, fill = response)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_boxplot(outlier.shape = NA, position = position_dodge(width = 0.8)) +
+  scale_fill_manual(values = resp_pal) +
+  facet_wrap(vars(analyte), scales = "free_y") +
+  labs(title = "Log2 fold-change from baseline",
+       x = "Visit", y = "log2(fold-change)", fill = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+## Paired on-treatment change (baseline vs. C3D1)
+
+```{r}
+#| label: paired-test
+paired <- soluble |>
+  filter(visit %in% c("C1D1", "C3D1")) |>
+  select(SUBJID, analyte, response, visit, concentration) |>
+  pivot_wider(names_from = visit, values_from = concentration) |>
+  filter(!is.na(C1D1), !is.na(C3D1))
+
+paired_stats <- paired |>
+  summarise(
+    n_pairs = n(),
+    median_fc = median(C3D1 / C1D1),
+    p = wilcox.test(C3D1, C1D1, paired = TRUE)$p.value,
+    .by = c(analyte, response)
+  ) |>
+  arrange(analyte, response)
+
+paired_stats |>
+  transmute(Analyte = analyte, Response = response, `N pairs` = n_pairs,
+            `Median fold-change` = fmt_sig(median_fc),
+            `p-value` = fmt_sig(p)) |>
+  gt(groupname_col = "Analyte") |>
+  tab_header(title = "Paired baseline vs. C3D1 change",
+             subtitle = "Wilcoxon signed-rank test, by response group") |>
+  add_version_caption_table(run_stamp)
+```
+
+## Association with response
+
+```{r}
+#| label: association
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "On-treatment (C3D1) log2 fold-change from baseline by response, faceted by analyte (Mann-Whitney p; N per group)."
+c3 <- soluble |> filter(visit == "C3D1", !is.na(log2_fc))
+
+assoc_p <- c3 |>
+  summarise(p = wilcox.test(log2_fc ~ response)$p.value, .by = analyte)
+
+p <- c3 |>
+  ggplot(aes(response, log2_fc)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.4) +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(analyte), scales = "free_y") +
+  geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
+            vjust = 1.4, size = 3, inherit.aes = FALSE) +
+  labs(title = "C3D1 change from baseline by response (Mann-Whitney)",
+       x = NULL, y = "log2(fold-change)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+add_count_label(p, size = 2.6) |> add_version_caption(run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```

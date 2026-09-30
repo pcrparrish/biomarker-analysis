@@ -1,0 +1,194 @@
+---
+title: "SYNLUNG101: Flow Cytometry Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
+shown here is 100% computer-generated and contains **no real patient information
+and no proprietary trial data**. Deterministic response signals are injected so
+the demonstration outputs contain non-degenerate, significant findings.
+:::
+
+## Overview
+
+Peripheral-blood flow cytometry tracks pharmacodynamic immune changes on
+treatment:
+
+- **Population frequencies** — immune populations over the first cycles.
+- **Change from baseline** — normalized trajectories by response.
+- **Paired on-treatment change** — Wilcoxon signed-rank (baseline vs. C3D1).
+- **Association with response** — on-treatment change and a subject-level heatmap.
+
+Proliferating CD8 T cells (Ki67+ CD8) and total CD8 increase in responders;
+regulatory T cells decline.
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(ComplexHeatmap)
+library(gt)
+here::i_am("notebooks/flow/flow.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B")
+```
+
+```{r}
+#| label: generate-data
+cohort <- make_nsclc_cohort()
+flow <- make_synthetic_flow(cohort) |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  mutate(response = factor(response, levels = c("Non-responder", "Responder")),
+         population = factor(population))
+
+# Baseline (C1D1) per subject and population; normalized change.
+baseline <- flow |>
+  filter(visit == "C1D1") |>
+  select(SUBJID, population, val0 = value)
+
+flow <- flow |>
+  left_join(baseline, join_by(SUBJID, population)) |>
+  mutate(log2_fc = log2(value / val0))
+```
+
+## Population frequencies over time
+
+```{r}
+#| label: frequencies
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "Immune population values by visit and response, faceted by population (% of parent, or absolute count)."
+p <- flow |>
+  ggplot(aes(visit, value, fill = response)) +
+  geom_boxplot(outlier.shape = NA, position = position_dodge(width = 0.8)) +
+  scale_fill_manual(values = resp_pal) +
+  facet_wrap(vars(population), scales = "free_y") +
+  labs(title = "Immune populations over time",
+       x = "Visit", y = "Value (% of parent or cells/uL)", fill = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+## Change from baseline
+
+```{r}
+#| label: change-from-baseline
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "Median normalized change from baseline per response group, faceted by population. Dashed line = no change."
+p <- flow |>
+  ggplot(aes(visit, log2_fc, color = response)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_line(aes(group = SUBJID), alpha = 0.12) +
+  stat_summary(aes(group = response), fun = median, geom = "line",
+               linewidth = 1.1, linetype = "longdash") +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(population), scales = "free_y") +
+  labs(title = "Normalized change from baseline",
+       x = "Visit", y = "log2(fold-change)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+## Paired on-treatment change (baseline vs. C3D1)
+
+```{r}
+#| label: paired-test
+paired_stats <- flow |>
+  filter(visit %in% c("C1D1", "C3D1")) |>
+  select(SUBJID, population, response, visit, value) |>
+  pivot_wider(names_from = visit, values_from = value) |>
+  filter(!is.na(C1D1), !is.na(C3D1)) |>
+  summarise(
+    n_pairs = n(),
+    median_fc = median(C3D1 / C1D1),
+    p = wilcox.test(C3D1, C1D1, paired = TRUE)$p.value,
+    .by = c(population, response)
+  ) |>
+  arrange(population, response)
+
+paired_stats |>
+  transmute(Population = population, Response = response, `N pairs` = n_pairs,
+            `Median fold-change` = fmt_sig(median_fc), `p-value` = fmt_sig(p)) |>
+  gt(groupname_col = "Population") |>
+  tab_header(title = "Paired baseline vs. C3D1 change",
+             subtitle = "Wilcoxon signed-rank test, by response group") |>
+  add_version_caption_table(run_stamp)
+```
+
+## Association with response
+
+```{r}
+#| label: association
+#| fig-width: 10
+#| fig-height: 6
+#| fig-cap: "On-treatment (C3D1) log2 change from baseline by response, faceted by population (Mann-Whitney p; N per group)."
+c3 <- flow |> filter(visit == "C3D1", !is.na(log2_fc))
+
+assoc_p <- c3 |>
+  summarise(p = wilcox.test(log2_fc ~ response)$p.value, .by = population)
+
+p <- c3 |>
+  ggplot(aes(response, log2_fc)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.4) +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(population), scales = "free_y") +
+  geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
+            vjust = 1.4, size = 3, inherit.aes = FALSE) +
+  labs(title = "C3D1 change from baseline by response (Mann-Whitney)",
+       x = NULL, y = "log2(fold-change)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+add_count_label(p, size = 2.6) |> add_version_caption(run_stamp)
+```
+
+### Subject-level change heatmap
+
+```{r}
+#| label: heatmap
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "C3D1 log2 change from baseline per subject (columns, split by response) and population (rows)."
+hm_wide <- c3 |>
+  select(SUBJID, population, log2_fc) |>
+  pivot_wider(names_from = SUBJID, values_from = log2_fc) |>
+  tibble::column_to_rownames("population") |>
+  as.matrix()
+
+col_resp <- c3 |> distinct(SUBJID, response) |> tibble::deframe()
+col_resp <- col_resp[colnames(hm_wide)]
+
+col_ann <- ComplexHeatmap::HeatmapAnnotation(
+  Response = col_resp,
+  col = list(Response = resp_pal)
+)
+
+ComplexHeatmap::Heatmap(
+  hm_wide, name = "log2 FC",
+  top_annotation = col_ann,
+  column_split = col_resp,
+  show_column_names = FALSE, row_names_gp = grid::gpar(fontsize = 8),
+  column_title_gp = grid::gpar(fontsize = 10),
+  col = circlize::colorRamp2(c(-1, 0, 1), c("#2166AC", "white", "#B2182B"))
+)
+add_version_caption_grid(run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```

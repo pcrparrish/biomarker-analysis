@@ -1,0 +1,333 @@
+---
+title: "SYNLUNG101: ctDNA Biomarker Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced non-small cell lung
+cancer (NSCLC). Every value shown here is 100% computer-generated and contains
+**no real patient information and no proprietary trial data**. Deterministic
+response and resistance signals are injected so the demonstration outputs contain
+non-degenerate, significant findings.
+:::
+
+## Overview
+
+Circulating tumor DNA (ctDNA) is profiled longitudinally to characterize
+molecular response and emerging resistance to SYN-101:
+
+- **ctDNA burden and clearance** — tumor fraction (TF) and maximum variant allele
+  frequency (VAF) over time, and molecular response.
+- **Molecular response vs. outcome** — association of on-treatment ctDNA decrease
+  with progression-free survival (PFS).
+- **Driver landscape and acquired resistance** — baseline NSCLC drivers and
+  resistance alterations emerging on treatment.
+- **ctDNA vs. tumor (WES) concordance** — per-gene positive/negative percent
+  agreement.
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(gt)
+library(gtsummary)
+here::i_am("notebooks/ngs/ctdna.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+arm_pal <- c(`SYN-101` = "#762A83", Docetaxel = "#1B7837")
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B", NE = "grey70")
+detect_pal <- c(Detected = "#C1272D", `Not Detected` = "#1B9E4B",
+                `Not sampled` = "grey85")
+```
+
+```{r}
+#| label: generate-data
+cohort <- make_nsclc_cohort()
+ctdna <- make_synthetic_ctdna(cohort)
+
+burden <- ctdna$burden |>
+  mutate(response = factor(response,
+                           levels = c("Non-responder", "Responder", "NE")))
+
+# Baseline-referenced burden and percent change.
+baseline <- burden |>
+  filter(timepoint == "Baseline") |>
+  select(SUBJID, tf0 = tf_score, vaf0 = max_vaf)
+
+longitudinal <- burden |>
+  left_join(baseline, join_by(SUBJID)) |>
+  mutate(tf_pchg = if_else(tf0 > 0, 100 * (tf_score - tf0) / tf0, NA_real_))
+
+# Molecular response at Week 12: >=50% decrease in tumor fraction from baseline.
+mr <- longitudinal |>
+  filter(timepoint == "Week 12") |>
+  mutate(MR_group = case_when(
+    tf_pchg <= -50            ~ "Molecular responder",
+    is.na(tf_pchg)            ~ NA_character_,
+    TRUE                      ~ "Molecular non-responder"
+  ))
+```
+
+## ctDNA burden and detection
+
+### Sample summary
+
+```{r}
+#| label: sample-summary
+longitudinal |>
+  select(ARM, response, timepoint) |>
+  tbl_summary(by = ARM, include = c(response, timepoint)) |>
+  add_overall() |>
+  modify_caption("**ctDNA sample summary by treatment arm**") |>
+  add_version_caption_table(run_stamp)
+```
+
+### Tumor fraction over time
+
+```{r}
+#| label: tf-longitudinal
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "Per-subject tumor fraction trajectories, colored by RECIST response and faceted by arm. Responders clear ctDNA; non-responders rise."
+p <- longitudinal |>
+  filter(!is.na(tf_score)) |>
+  ggplot(aes(timepoint, tf_score, group = SUBJID, color = response)) +
+  geom_line(alpha = 0.5) +
+  geom_point(size = 1.4, alpha = 0.7) +
+  scale_color_manual(values = resp_pal, na.value = "grey70") +
+  facet_wrap(vars(ARM), nrow = 1) +
+  labs(title = "ctDNA tumor fraction over time",
+       x = "Timepoint", y = "Tumor fraction (%)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+### Tumor fraction percent change from baseline
+
+```{r}
+#| label: tf-pchg
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "Percent change in tumor fraction from baseline. Dashed line marks a 50% molecular-response decrease."
+p <- longitudinal |>
+  filter(timepoint != "Baseline", !is.na(tf_pchg)) |>
+  mutate(tf_pchg = pmin(pmax(tf_pchg, -100), 200)) |>
+  ggplot(aes(timepoint, tf_pchg, group = SUBJID, color = response)) +
+  geom_hline(yintercept = c(0, -50), linetype = "dashed", color = "grey50") +
+  geom_line(alpha = 0.5) +
+  geom_point(size = 1.4, alpha = 0.7) +
+  scale_color_manual(values = resp_pal, na.value = "grey70") +
+  facet_wrap(vars(ARM), nrow = 1) +
+  labs(title = "Tumor fraction change from baseline (capped -100% / +200%)",
+       x = "Timepoint", y = "Change from baseline (%)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+### ctDNA detection rate by timepoint
+
+```{r}
+#| label: detection-rate
+detect_summary <- longitudinal |>
+  filter(!is.na(tf_detect)) |>
+  summarise(n = n(), n_detected = sum(tf_detect == "Detected"),
+            .by = c(ARM, timepoint)) |>
+  mutate(
+    prop = n_detected / n,
+    ci = purrr::map2(n_detected, n, ~ stats::binom.test(.x, .y)$conf.int),
+    lo = purrr::map_dbl(ci, 1), hi = purrr::map_dbl(ci, 2)
+  ) |>
+  select(-ci)
+
+p <- detect_summary |>
+  ggplot(aes(timepoint, 100 * prop, color = ARM, group = ARM)) +
+  geom_line() +
+  geom_point(size = 2) +
+  geom_errorbar(aes(ymin = 100 * lo, ymax = 100 * hi), width = 0.15) +
+  scale_color_manual(values = arm_pal) +
+  ylim(0, 100) +
+  labs(title = "ctDNA detection rate by timepoint (Clopper-Pearson 95% CI)",
+       x = "Timepoint", y = "Detected (%)", color = "Arm")
+add_version_caption(p, run_stamp)
+```
+
+### ctDNA detection status heatmap
+
+```{r}
+#| label: detection-heatmap
+#| fig-width: 9
+#| fig-height: 7
+#| fig-cap: "ctDNA detection status per subject and timepoint, faceted by response. Subjects ordered within facets."
+p <- longitudinal |>
+  mutate(subj = fct_reorder(SUBJID, tf0, .fun = max, .na_rm = TRUE)) |>
+  ggplot(aes(timepoint, subj, fill = tf_detect)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_manual(values = detect_pal, name = "ctDNA status") +
+  facet_grid(rows = vars(response), scales = "free_y", space = "free_y") +
+  labs(title = "ctDNA detection status", x = "Timepoint", y = "Subject") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+add_version_caption(p, run_stamp)
+```
+
+## Molecular response and outcome
+
+### Waterfall of tumor-fraction change at Week 12
+
+```{r}
+#| label: waterfall
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "Week 12 tumor-fraction percent change from baseline, one bar per subject, colored by RECIST response."
+df4wf <- longitudinal |>
+  filter(timepoint == "Week 12", !is.na(tf_pchg)) |>
+  mutate(tf_cap = pmin(pmax(tf_pchg, -100), 200))
+
+p <- df4wf |>
+  ggplot(aes(fct_reorder(SUBJID, tf_cap), tf_cap, fill = response)) +
+  geom_col() +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  scale_fill_manual(values = resp_pal, na.value = "grey70") +
+  labs(title = sprintf("Waterfall of ctDNA tumor-fraction change at Week 12 (N=%d)",
+                       nrow(df4wf)),
+       x = "Subject", y = "Change from baseline (%)", fill = "Response") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+add_version_caption(p, run_stamp)
+```
+
+### PFS by molecular response
+
+```{r}
+#| label: km-molecular-response
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "Progression-free survival by Week 12 molecular response (log-rank p; log-log 95% CI)."
+pfs <- cohort$adtte |>
+  filter(PARAMCD == "PFS") |>
+  transmute(SUBJID, pfs_time = AVAL, pfs_event = 1L - CNSR)
+
+km_df <- mr |>
+  inner_join(pfs, join_by(SUBJID)) |>
+  filter(!is.na(MR_group)) |>
+  mutate(MR_group = factor(MR_group,
+                           levels = c("Molecular non-responder",
+                                      "Molecular responder")))
+
+fit <- survminer::surv_fit(survival::Surv(pfs_time, pfs_event) ~ MR_group,
+                           data = km_df, conf.type = "log-log")
+sp <- survminer::ggsurvplot(
+  fit, data = km_df,
+  palette = c("#2166AC", "#B2182B"),
+  risk.table = TRUE, pval = TRUE, xlab = "Months",
+  pval.coord = c(0.75 * max(km_df$pfs_time), 0.95),
+  legend.title = "Molecular response",
+  legend.labs = levels(km_df$MR_group),
+  title = sprintf("PFS by Week 12 molecular response (N=%d)", nrow(km_df))
+)
+add_version_caption_surv(sp, run_stamp)
+```
+
+## Driver landscape and acquired resistance
+
+### Baseline driver mutation prevalence
+
+```{r}
+#| label: driver-prevalence
+base_var <- ctdna$variants |> filter(timepoint == "Baseline")
+
+prev_tbl <- base_var |>
+  summarise(n_mutated = sum(mutated), n = n(), .by = gene) |>
+  mutate(pct = 100 * n_mutated / n) |>
+  arrange(desc(pct))
+
+p <- prev_tbl |>
+  ggplot(aes(fct_reorder(gene, pct), pct)) +
+  geom_col(fill = "#1F78B4") +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), hjust = -0.15, size = 3) +
+  coord_flip() +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(title = "Baseline ctDNA driver mutation prevalence",
+       x = "Gene", y = "% of subjects mutated")
+add_version_caption(p, run_stamp)
+```
+
+### Baseline mutation oncoprint
+
+```{r}
+#| label: oncoprint
+#| fig-width: 9
+#| fig-height: 4
+#| fig-cap: "Baseline ctDNA mutation calls per subject (columns) and gene (rows). Only mutated cells are shaded."
+gene_order <- prev_tbl |> arrange(pct) |> pull(gene)
+subj_order <- base_var |>
+  summarise(load = sum(mutated), .by = SUBJID) |>
+  arrange(load) |> pull(SUBJID)
+
+p <- base_var |>
+  filter(mutated) |>
+  mutate(gene = factor(gene, levels = gene_order),
+         SUBJID = factor(SUBJID, levels = subj_order)) |>
+  ggplot(aes(SUBJID, gene)) +
+  geom_tile(fill = "#1F78B4", color = "white", linewidth = 0.2) +
+  labs(title = "Baseline ctDNA mutation oncoprint", x = "Subject", y = "Gene") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+add_version_caption(p, run_stamp)
+```
+
+### Emerging resistance alterations
+
+```{r}
+#| label: resistance-heatmap
+#| fig-width: 9
+#| fig-height: 4.5
+#| fig-cap: "Fraction of subjects with each emergent resistance alteration over time, faceted by response. Bypass/RAS-MAPK alterations accumulate in non-responders."
+res_summary <- ctdna$resistance |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  mutate(response = factor(response, levels = c("Non-responder", "Responder")),
+         gene = recode(gene, KRAS_amp = "KRAS amplification")) |>
+  summarise(pct = 100 * mean(emerged), .by = c(response, timepoint, gene))
+
+p <- res_summary |>
+  ggplot(aes(timepoint, fct_rev(gene), fill = pct)) +
+  geom_tile(color = "white", linewidth = 0.4) +
+  facet_wrap(vars(response)) +
+  scale_fill_viridis_c(option = "C", name = "% subjects") +
+  labs(title = "Emergent ctDNA resistance alterations over time",
+       x = "Timepoint", y = "Alteration") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+add_version_caption(p, run_stamp)
+```
+
+## ctDNA vs. tumor (WES) concordance
+
+```{r}
+#| label: concordance
+concordance <- ctdna_wes_concordance(cohort)
+
+concordance |>
+  transmute(
+    Gene = gene,
+    `PPA % [95% CI]` = sprintf("%.0f [%.0f, %.0f]", ppa, ppa_lo, ppa_hi),
+    `NPA % [95% CI]` = sprintf("%.0f [%.0f, %.0f]", npa, npa_lo, npa_hi),
+    `OPA % [95% CI]` = sprintf("%.0f [%.0f, %.0f]", opa, opa_lo, opa_hi)
+  ) |>
+  gt() |>
+  tab_header(title = "Baseline ctDNA vs. tumor WES concordance",
+             subtitle = "Positive / negative / overall percent agreement (WES = reference)") |>
+  add_version_caption_table(run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```

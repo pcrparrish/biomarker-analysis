@@ -10,21 +10,31 @@
 # global flag to indicate if code is being run on RSP or my local Mac
 rsp_flag <- ifelse(grepl("macOS", osVersion), FALSE, TRUE)
 
-# Mount paths. Default to Posit Workbench, but include Mac paths too
-# - consider updating to be project-specific
-wip_drive_base <- ifelse(rsp_flag, "/home/parrip04/bioinformatics/BI/study_data", "/Users/PARRIP04/pfizer_mounts/BI_WIP/to_bioinformatics/BI/study_data")
-wip_drive_bcal <- ifelse(rsp_flag, "/home/parrip04/bioinformatics/BCAL/study_data", "/Users/PARRIP04/pfizer_mounts/BI_WIP/to_bioinformatics/BCAL/study_data")
-o_drive_base <- ifelse(rsp_flag, "/mnt/seagen_o/translational_sciences", "/Users/PARRIP04/pfizer_mounts/Biometrics/translational_sciences")
-cdars_base <- ifelse(rsp_flag, "/Volumes/app/cdars/prod", "/Users/PARRIP04/pfizer_mounts/cdars/prod")
-gcds_base <- ifelse(rsp_flag, "/home/parrip04/gcds_raw_data_archive", "/Users/PARRIP04/pfizer_mounts/gcds_raw_data_archive")
-
 # base directory for the study
 project_base <- here::here()
 data_dir <- file.path(project_base, "data")
 
+# All rendered reports and any saved artifacts are written under the repo-local
+# outputs/ folder -- never a shared network / BI WIP drive.
+outputs_dir <- file.path(project_base, "outputs")
+
 # Pin a single global ggplot2 theme so figures look consistent across notebooks
 # and across repos. Adjust here (not per-notebook) to restyle all figures.
-ggplot2::theme_set(ggplot2::theme_bw(base_size = 12))
+# Mirrors the AnalyzeIt look: left-aligned, unbolded title/subtitle flush with
+# the panel, and a grey left-aligned caption.
+ggplot2::theme_set(
+  ggplot2::theme_bw(base_size = 12) +
+    ggplot2::theme(
+      plot.title.position = "panel",
+      plot.title = ggplot2::element_text(hjust = 0, face = "plain", size = 12),
+      plot.subtitle = ggplot2::element_text(hjust = 0, face = "plain",
+                                            size = 12 * 0.9),
+      plot.caption = ggplot2::element_text(color = "darkgrey",
+                                           size = 12 * 0.7, hjust = 0),
+      axis.title = ggplot2::element_text(size = 12, face = "plain"),
+      legend.title = ggplot2::element_text(size = 12, face = "plain")
+    )
+)
 
 
 ###################################
@@ -52,37 +62,6 @@ read_cached <- function(read_fn, source_path, cache_path) {
     message("Loaded from cache: ", cache_path)
   }
   x
-}
-
-
-###########################################
-# Display paths as shared network (UNC)   #
-###########################################
-
-# Map each local SMB mount base to its UNC network root so rendered reports can
-# show a location colleagues can open directly (e.g. paste into Windows
-# Explorer) instead of a local /Users/... path.
-mount_unc_map <- c(
-  "pfizer_mounts/BI_WIP/to_bioinformatics" = "cifs.lajvfs100.pfizer.com/to_bioinformatics",
-  "pfizer_mounts/TBS_WIP/laj-tbs"          = "cifs.lajvfs100.pfizer.com/laj-tbs",
-  "pfizer_mounts/Biometrics"               = "seasasap01v.amer.pfizer.com/Biometrics",
-  "pfizer_mounts/gcds_raw_data_archive"    = "drmnas804svm11.pfizer.com/gcds_raw_data_archive"
-)
-
-# Rewrite a local mounted path to its UNC form for display. Resolves symlinks
-# first (outputs/ and data/ are symlinks into the mount), then swaps a known
-# mount base for its UNC root; returns the resolved path unchanged if it is not
-# under a mapped mount.
-unc_path <- function(path) {
-  real <- normalizePath(path, mustWork = FALSE)
-  for (key in names(mount_unc_map)) {
-    hit <- regexpr(key, real, fixed = TRUE)
-    if (hit > 0) {
-      rest <- substring(real, hit + attr(hit, "match.length"))
-      return(paste0(mount_unc_map[[key]], rest))
-    }
-  }
-  real
 }
 
 
@@ -144,10 +123,12 @@ create_outdir <- function() {
   } else {
     outdir_base = paste(date_stamp, git_hash, sep = '.') # Add date_stamp to folder name
   }
-  outdir_root <- gsub("^notebooks\\/", "", src_files$current_filename)
-  outdir_root <- gsub("\\.R|\\.Rmd|\\.qmd", "", outdir_root)
+  # Use the notebook's stem (basename) so outputs land in a single subfolder
+  # per analyte (outputs/flow/, outputs/ctdna/, ...) rather than a nested path.
+  outdir_root <- tools::file_path_sans_ext(basename(src_files$current_filename))
 
-  outdir <- here::here("outputs", outdir_root, outdir_base)
+  # Always write under the repo-local outputs/ folder (never a network drive).
+  outdir <- file.path(outputs_dir, outdir_root, outdir_base)
   if (!dir.exists(outdir)) {
     dir.create(outdir, recursive = TRUE)
   }
@@ -221,7 +202,7 @@ add_version_caption <- function(p, label = version_label()) {
     theme(
       plot.caption = element_text(
         color = "darkgrey",
-        size = 10,
+        size = 8,
         hjust = 0
       )
     )
@@ -245,52 +226,42 @@ add_version_caption_surv <- function(sp, label = version_label()) {
 
 # Stamp the version label onto the current grid device (forestploter,
 # ComplexHeatmap, or any grid graphic). Call immediately after the plot is drawn.
-# Anchored to the plot's own bottom-left corner -- so the caption hangs just below
-# the plot like a ggplot2 caption, not at the device edge. For ComplexHeatmap the
-# heatmap body viewport (the colored grid, independent of the heatmap's `name`)
-# supplies both the left edge and the bottom edge, auto-detected by default;
-# callers that already know their own left edge (e.g. forestploter panels) pass
-# `x` (and optionally `y`) directly to skip auto-detection.
+# The caption sits in the device's bottom-left margin (below any axis labels or
+# titles, so it is never clipped) and is horizontally aligned to the plot body.
+# For a ComplexHeatmap the heatmap body viewport supplies the left edge and is
+# auto-detected by default; callers that already know their own left edge (e.g.
+# forestploter panels) pass `x` directly to skip auto-detection.
 add_version_caption_grid <- function(label = version_label(), fontsize = 8,
                                      x = NULL, y = NULL) {
-  anchored <- FALSE
-  if (is.null(x)) {
-    # Auto-detect the plot's bottom-left corner = the ComplexHeatmap body
-    # viewport, in device coordinates (deviceLoc) so centering offsets count.
-    loc <- tryCatch({
+  user_x <- !is.null(x)
+  user_y <- !is.null(y)
+
+  body_x <- NULL
+  if (!user_x) {
+    # Auto-detect the ComplexHeatmap body's left edge (device coordinates) so
+    # the caption aligns horizontally under the heatmap grid.
+    body_x <- tryCatch({
       bn <- grep("_heatmap_body_1_1$", ComplexHeatmap::list_components(), value = TRUE)[1]
       grid::seekViewport(bn)
       dl <- grid::deviceLoc(grid::unit(0, "npc"), grid::unit(0, "npc"))
-      list(x = grid::unit(grid::convertX(dl$x, "in", valueOnly = TRUE), "in"),
-           y = grid::unit(grid::convertY(dl$y, "in", valueOnly = TRUE), "in"))
+      grid::unit(grid::convertX(dl$x, "in", valueOnly = TRUE), "in")
     }, error = function(e) NULL)
-    if (!is.null(loc)) {
-      x <- loc$x
-      if (is.null(y)) y <- loc$y
-      anchored <- TRUE
-    }
   }
+
   grid::upViewport(0)  # navigate to the device root viewport
-  if (anchored) {
-    # Hang the caption just below the plot's bottom edge.
-    grid::grid.text(
-      label,
-      x = x,
-      y = y - grid::unit(1.5, "mm"),
-      just = c("left", "top"),
-      gp = grid::gpar(col = "darkgrey", fontsize = fontsize)
-    )
-  } else {
-    if (is.null(x)) x <- grid::unit(2, "mm")
-    if (is.null(y)) y <- grid::unit(2, "mm")
-    grid::grid.text(
-      label,
-      x = x,
-      y = y,
-      just = c("left", "bottom"),
-      gp = grid::gpar(col = "darkgrey", fontsize = fontsize)
-    )
-  }
+
+  # Horizontal: explicit x, else the heatmap body's left edge, else left margin.
+  cap_x <- if (user_x) x else if (!is.null(body_x)) body_x else grid::unit(2, "mm")
+  # Vertical: sit in the bottom device margin (below axis labels / titles).
+  cap_y <- if (user_y) y else grid::unit(2, "mm")
+
+  grid::grid.text(
+    label,
+    x = cap_x,
+    y = cap_y,
+    just = c("left", "bottom"),
+    gp = grid::gpar(col = "darkgrey", fontsize = fontsize)
+  )
   invisible(label)
 }
 

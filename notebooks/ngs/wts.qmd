@@ -1,0 +1,300 @@
+---
+title: "SYNLUNG101: Whole Transcriptome (WTS / RNA-seq) Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
+shown here is 100% computer-generated and contains **no real patient information
+and no proprietary trial data**. Deterministic response and resistance signals
+are injected so the demonstration outputs contain non-degenerate, significant
+findings.
+:::
+
+## Overview
+
+Baseline tumor whole transcriptome sequencing (WTS) relates expression programs
+to response to SYN-101:
+
+- **Expression landscape** — MAPK-output and EMT marker genes by response.
+- **Differential expression** — DESeq2 responders vs. non-responders (volcano,
+  heatmap).
+- **Pathway enrichment** — Hallmark GSEA (fgsea) and ssGSEA signature scores.
+- **Association with outcome** — PFS by KRAS-signaling signature median split.
+
+Synthetic expression is provided as standard gene-by-sample matrices (raw counts
+and TPM).
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(DESeq2)
+library(fgsea)
+library(GSVA)
+library(ComplexHeatmap)
+library(ggrepel)
+library(gt)
+library(gtsummary)
+here::i_am("notebooks/ngs/wts.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B")
+arm_pal <- c(`SYN-101` = "#762A83", Docetaxel = "#1B7837")
+fdr_cutoff <- 0.05
+lfc_cutoff <- 0.5
+```
+
+```{r}
+#| label: generate-parse
+cohort <- make_nsclc_cohort()
+wts <- make_synthetic_wts(cohort)
+
+subject_df <- cohort$adsl |>
+  mutate(response = factor(response,
+                           levels = c("Non-responder", "Responder", "NE")))
+
+count_mat <- wts$counts
+
+tpm_long <- wts$tpm |>
+  as.data.frame() |>
+  tibble::rownames_to_column("gene") |>
+  pivot_longer(-gene, names_to = "SUBJID", values_to = "tpm") |>
+  left_join(select(subject_df, SUBJID, ARM, response), join_by(SUBJID))
+```
+
+## Expression landscape
+
+```{r}
+#| label: marker-boxplots
+#| fig-width: 10
+#| fig-height: 5
+#| fig-cap: "MAPK-output / proliferation / EMT marker expression (log2 TPM+1) by response. N per group annotated."
+markers <- c("DUSP6", "SPRY4", "ETV4", "MKI67", "VIM", "ZEB1", "AXL")
+
+p <- tpm_long |>
+  filter(gene %in% markers, response %in% c("Responder", "Non-responder")) |>
+  mutate(gene = factor(gene, levels = markers),
+         log2_tpm = log2(tpm + 1)) |>
+  ggplot(aes(response, log2_tpm)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.4) +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(gene), nrow = 2, scales = "free_y") +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12))) +
+  labs(title = "Marker gene expression by response",
+       x = NULL, y = "log2(TPM + 1)", color = "Response") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+add_count_label(p, size = 2.6) |> add_version_caption(run_stamp)
+```
+
+## Differential expression (DESeq2)
+
+```{r}
+#| label: run-de
+col_data <- subject_df |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  transmute(SUBJID, ARMCD = factor(ARMCD),
+            response = factor(response, levels = c("Non-responder", "Responder"))) |>
+  tibble::column_to_rownames("SUBJID")
+
+mat <- count_mat[, rownames(col_data)]
+mat <- mat[rowSums(mat >= 10) >= 5, ]
+
+dds <- DESeqDataSetFromMatrix(mat, col_data, design = ~ ARMCD + response)
+dds <- DESeq(dds, quiet = TRUE)
+res <- results(dds, contrast = c("response", "Responder", "Non-responder")) |>
+  as.data.frame() |>
+  tibble::rownames_to_column("gene") |>
+  as_tibble() |>
+  arrange(padj)
+```
+
+### Volcano plot
+
+```{r}
+#| label: volcano
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "Differential expression, responders vs. non-responders (adjusted for arm). Negative log2FC = higher in non-responders."
+volc <- res |>
+  filter(!is.na(padj)) |>
+  mutate(sig = if_else(padj < fdr_cutoff & abs(log2FoldChange) > lfc_cutoff,
+                       "Significant", "NS"))
+
+p <- volc |>
+  ggplot(aes(log2FoldChange, -log10(padj), color = sig)) +
+  geom_point(alpha = 0.6, size = 1.3) +
+  geom_vline(xintercept = c(-lfc_cutoff, lfc_cutoff),
+             linetype = "dashed", color = "blue") +
+  geom_hline(yintercept = -log10(fdr_cutoff), linetype = "dashed", color = "blue") +
+  ggrepel::geom_text_repel(
+    data = volc |> filter(sig == "Significant") |> slice_min(padj, n = 15),
+    aes(label = gene), size = 3, max.overlaps = 20, color = "black") +
+  scale_color_manual(values = c(NS = "grey70", Significant = "#E31A1C")) +
+  labs(title = "Responders vs. non-responders",
+       x = "log2 fold change (Responder / Non-responder)",
+       y = expression(-log[10]~adjusted~p), color = NULL)
+add_version_caption(p, run_stamp)
+```
+
+```{r}
+#| label: de-table
+res |>
+  filter(!is.na(padj)) |>
+  slice_min(padj, n = 12) |>
+  transmute(Gene = gene, `log2FC` = fmt_sig(log2FoldChange),
+            `p-value` = fmt_sig(pvalue), FDR = fmt_sig(padj)) |>
+  gt() |>
+  tab_header(title = "Top differentially expressed genes",
+             subtitle = "Responders vs. non-responders (DESeq2, adjusted for arm)") |>
+  add_version_caption_table(run_stamp)
+```
+
+### Heatmap of top DE genes
+
+```{r}
+#| label: de-heatmap
+#| fig-width: 9
+#| fig-height: 7
+#| fig-cap: "Variance-stabilized, row z-scored expression of the top 30 DE genes. Columns split by response."
+vsd <- vst(dds, blind = FALSE)
+top_genes <- res |> filter(!is.na(padj)) |> slice_min(padj, n = 30) |> pull(gene)
+mat_z <- t(scale(t(SummarizedExperiment::assay(vsd)[top_genes, ])))
+
+col_ann <- ComplexHeatmap::HeatmapAnnotation(
+  Response = col_data$response,
+  Arm = if_else(col_data$ARMCD == "A", "SYN-101", "Docetaxel"),
+  # Dark2 green/orange for Response so it stays distinct from the blue/red
+  # (RdBu) heatmap body.
+  col = list(
+    Response = c(`Non-responder` = "#D95F02", Responder = "#1B9E77"),
+    Arm = arm_pal
+  )
+)
+
+ComplexHeatmap::Heatmap(
+  mat_z, name = "z-score",
+  top_annotation = col_ann,
+  column_split = col_data$response,
+  show_column_names = FALSE, row_names_gp = grid::gpar(fontsize = 8),
+  column_title_gp = grid::gpar(fontsize = 10),
+  col = circlize::colorRamp2(c(-2, 0, 2), c("#2166AC", "white", "#B2182B"))
+)
+add_version_caption_grid(run_stamp)
+```
+
+## Pathway enrichment
+
+### Hallmark GSEA
+
+```{r}
+#| label: gsea
+#| fig-width: 9
+#| fig-height: 6
+#| fig-cap: "Hallmark gene-set enrichment (fgsea) ranked by DESeq2 Wald statistic. Negative NES = enriched in non-responders."
+ranks <- res |>
+  filter(!is.na(stat)) |>
+  arrange(desc(stat)) |>
+  select(gene, stat) |>
+  tibble::deframe()
+
+hallmark <- msigdbr::msigdbr(species = "Homo sapiens", collection = "H")
+paths <- split(hallmark$gene_symbol, hallmark$gs_name)
+gsea <- suppressWarnings(fgsea::fgsea(paths, ranks)) |> as_tibble()
+
+p <- gsea |>
+  filter(padj < 0.1) |>
+  mutate(pathway = str_remove(pathway, "HALLMARK_") |>
+           str_replace_all("_", " ") |> fct_reorder(NES)) |>
+  ggplot(aes(NES, pathway, fill = padj)) +
+  geom_col() +
+  scale_fill_viridis_c(option = "C", direction = -1) +
+  labs(title = "Hallmark GSEA (responders vs. non-responders)",
+       x = "Normalized enrichment score", y = NULL, fill = "FDR")
+add_version_caption(p, run_stamp)
+```
+
+### ssGSEA signature scores
+
+```{r}
+#| label: ssgsea
+#| fig-width: 8
+#| fig-height: 5
+#| fig-cap: "Single-sample GSEA scores for KRAS-signaling and EMT hallmark programs by response (Mann-Whitney p)."
+sig_sets <- paths[c("HALLMARK_KRAS_SIGNALING_UP",
+                    "HALLMARK_EPITHELIAL_MESENCHYMAL_TRANSITION")]
+ss <- suppressMessages(
+  GSVA::gsva(GSVA::ssgseaParam(log2(wts$tpm + 1), sig_sets))
+)
+
+ss_long <- ss |>
+  as.data.frame() |>
+  tibble::rownames_to_column("signature") |>
+  pivot_longer(-signature, names_to = "SUBJID", values_to = "score") |>
+  left_join(select(subject_df, SUBJID, response), join_by(SUBJID)) |>
+  filter(response %in% c("Responder", "Non-responder")) |>
+  mutate(signature = str_remove(signature, "HALLMARK_") |>
+           str_replace_all("_", " "))
+
+pvals <- ss_long |>
+  summarise(p = wilcox.test(score ~ response)$p.value, .by = signature)
+
+p <- ss_long |>
+  ggplot(aes(response, score)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.5) +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(signature), scales = "free_y") +
+  geom_text(data = pvals, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
+            vjust = 1.5, size = 3, inherit.aes = FALSE) +
+  labs(title = "ssGSEA signature scores by response (Mann-Whitney)",
+       x = NULL, y = "ssGSEA score", color = "Response")
+add_version_caption(p, run_stamp)
+```
+
+## Association with outcome
+
+```{r}
+#| label: km-signature
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "PFS by KRAS-signaling ssGSEA median split (log-rank p; log-log 95% CI)."
+pfs <- cohort$adtte |>
+  filter(PARAMCD == "PFS") |>
+  transmute(SUBJID, pfs_time = AVAL, pfs_event = 1L - CNSR)
+
+kras_score <- ss["HALLMARK_KRAS_SIGNALING_UP", ]
+km_sig <- tibble(SUBJID = names(kras_score), score = kras_score) |>
+  mutate(group = if_else(score >= median(score),
+                         "KRAS signaling high", "KRAS signaling low")) |>
+  inner_join(pfs, join_by(SUBJID))
+
+fit <- survminer::surv_fit(survival::Surv(pfs_time, pfs_event) ~ group,
+                           data = km_sig, conf.type = "log-log")
+sp <- survminer::ggsurvplot(
+  fit, data = km_sig, palette = c("#B2182B", "#2166AC"),
+  risk.table = TRUE, pval = TRUE, xlab = "Months",
+  pval.coord = c(0.75 * max(km_sig$pfs_time), 0.95),
+  legend.title = "KRAS signaling",
+  legend.labs = c("KRAS signaling high", "KRAS signaling low"),
+  title = sprintf("PFS by KRAS-signaling signature (N=%d)", nrow(km_sig))
+)
+add_version_caption_surv(sp, run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```
