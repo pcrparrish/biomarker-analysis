@@ -77,7 +77,7 @@ p <- baseline |>
   geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.5) +
   scale_color_manual(values = resp_pal) +
   facet_wrap(vars(marker), scales = "free_y") +
-  scale_y_continuous(expand = expansion(mult = c(0.05, 0.14))) +
+  scale_y_continuous(expand = expansion(mult = c(0.08, 0.2))) +
   geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
             vjust = 1.6, size = 3, inherit.aes = FALSE) +
   labs(title = "Baseline IHC marker expression by response (Mann-Whitney)",
@@ -127,6 +127,7 @@ p <- perk |>
                linewidth = 1.1, linetype = "longdash") +
   scale_color_manual(values = resp_pal) +
   facet_wrap(vars(ARM)) +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "pERK H-score: baseline vs. C3D1 by arm and response",
        x = "Visit", y = "pERK H-score", color = "Response")
 add_version_caption(p, run_stamp)
@@ -149,6 +150,8 @@ perk |>
   gt() |>
   tab_header(title = "Paired pERK H-score change (baseline vs. C3D1)",
              subtitle = "Wilcoxon signed-rank test, by treatment arm") |>
+  cols_align(align = "center",
+             columns = c(`N pairs`, `Median baseline`, `Median C3D1`, `p-value`)) |>
   add_version_caption_table(run_stamp)
 ```
 

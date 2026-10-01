@@ -49,6 +49,9 @@ run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
 
 resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B")
 arm_pal <- c(`SYN-101` = "#762A83", Docetaxel = "#1B7837")
+# Heatmap Response annotation: pink/gold (Dark2), kept distinct from the RdBu
+# heatmap body and the green/purple arm colors.
+hm_resp_pal <- c(`Non-responder` = "#E7298A", Responder = "#E6AB02")
 fdr_cutoff <- 0.05
 lfc_cutoff <- 0.5
 ```
@@ -156,6 +159,7 @@ res |>
   gt() |>
   tab_header(title = "Top differentially expressed genes",
              subtitle = "Responders vs. non-responders (DESeq2, adjusted for arm)") |>
+  cols_align(align = "center", columns = c(`log2FC`, `p-value`, FDR)) |>
   add_version_caption_table(run_stamp)
 ```
 
@@ -173,12 +177,9 @@ mat_z <- t(scale(t(SummarizedExperiment::assay(vsd)[top_genes, ])))
 col_ann <- ComplexHeatmap::HeatmapAnnotation(
   Response = col_data$response,
   Arm = if_else(col_data$ARMCD == "A", "SYN-101", "Docetaxel"),
-  # Dark2 green/orange for Response so it stays distinct from the blue/red
-  # (RdBu) heatmap body.
-  col = list(
-    Response = c(`Non-responder` = "#D95F02", Responder = "#1B9E77"),
-    Arm = arm_pal
-  )
+  # Pink/gold Response annotation (hm_resp_pal) stays distinct from the blue/red
+  # (RdBu) heatmap body and the green/purple arm colors.
+  col = list(Response = hm_resp_pal, Arm = arm_pal)
 )
 
 ComplexHeatmap::Heatmap(

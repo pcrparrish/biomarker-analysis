@@ -74,6 +74,7 @@ p <- soluble |>
   scale_color_manual(values = resp_pal) +
   scale_y_log10() +
   facet_wrap(vars(analyte), scales = "free_y") +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "Soluble analyte concentrations over time",
        x = "Visit", y = "Concentration (log scale)", color = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -126,6 +127,8 @@ paired_stats |>
   gt(groupname_col = "Analyte") |>
   tab_header(title = "Paired baseline vs. C3D1 change",
              subtitle = "Wilcoxon signed-rank test, by response group") |>
+  cols_align(align = "center",
+             columns = c(`N pairs`, `Median fold-change`, `p-value`)) |>
   add_version_caption_table(run_stamp)
 ```
 
@@ -148,6 +151,7 @@ p <- c3 |>
   geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.4) +
   scale_color_manual(values = resp_pal) +
   facet_wrap(vars(analyte), scales = "free_y") +
+  scale_y_continuous(expand = expansion(mult = c(0.08, 0.2))) +
   geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
             vjust = 1.4, size = 3, inherit.aes = FALSE) +
   labs(title = "C3D1 change from baseline by response (Mann-Whitney)",

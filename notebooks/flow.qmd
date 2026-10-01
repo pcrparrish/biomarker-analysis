@@ -41,6 +41,9 @@ if (length(git_hash) == 0) git_hash <- "uncommitted"
 run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
 
 resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B")
+# Heatmap Response annotation: pink/gold (Dark2), kept distinct from the RdBu
+# heatmap body and the green/purple arm colors used elsewhere.
+hm_resp_pal <- c(`Non-responder` = "#E7298A", Responder = "#E6AB02")
 ```
 
 ```{r}
@@ -94,6 +97,7 @@ p <- flow |>
                linewidth = 1.1, linetype = "longdash") +
   scale_color_manual(values = resp_pal) +
   facet_wrap(vars(population), scales = "free_y") +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "Normalized change from baseline",
        x = "Visit", y = "log2(fold-change)", color = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -123,6 +127,8 @@ paired_stats |>
   gt(groupname_col = "Population") |>
   tab_header(title = "Paired baseline vs. C3D1 change",
              subtitle = "Wilcoxon signed-rank test, by response group") |>
+  cols_align(align = "center",
+             columns = c(`N pairs`, `Median fold-change`, `p-value`)) |>
   add_version_caption_table(run_stamp)
 ```
 
@@ -145,6 +151,7 @@ p <- c3 |>
   geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.4) +
   scale_color_manual(values = resp_pal) +
   facet_wrap(vars(population), scales = "free_y") +
+  scale_y_continuous(expand = expansion(mult = c(0.08, 0.2))) +
   geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
             vjust = 1.4, size = 3, inherit.aes = FALSE) +
   labs(title = "C3D1 change from baseline by response (Mann-Whitney)",
@@ -171,7 +178,7 @@ col_resp <- col_resp[colnames(hm_wide)]
 
 col_ann <- ComplexHeatmap::HeatmapAnnotation(
   Response = col_resp,
-  col = list(Response = resp_pal)
+  col = list(Response = hm_resp_pal)
 )
 
 ComplexHeatmap::Heatmap(

@@ -104,6 +104,7 @@ p <- longitudinal |>
   geom_point(size = 1.4, alpha = 0.7) +
   scale_color_manual(values = resp_pal, na.value = "grey70") +
   facet_wrap(vars(ARM), nrow = 1) +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "ctDNA tumor fraction over time",
        x = "Timepoint", y = "Tumor fraction (%)", color = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -126,6 +127,7 @@ p <- longitudinal |>
   geom_point(size = 1.4, alpha = 0.7) +
   scale_color_manual(values = resp_pal, na.value = "grey70") +
   facet_wrap(vars(ARM), nrow = 1) +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "Tumor fraction change from baseline (capped -100% / +200%)",
        x = "Timepoint", y = "Change from baseline (%)", color = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -154,6 +156,7 @@ p <- detect_summary |>
   geom_errorbar(aes(ymin = 100 * lo, ymax = 100 * hi), width = 0.15) +
   scale_color_manual(values = arm_pal) +
   ylim(0, 100) +
+  scale_x_discrete(expand = expansion(add = 0.25)) +
   labs(title = "ctDNA detection rate by timepoint (Clopper-Pearson 95% CI)",
        x = "Timepoint", y = "Detected (%)", color = "Arm")
 add_version_caption(p, run_stamp)
