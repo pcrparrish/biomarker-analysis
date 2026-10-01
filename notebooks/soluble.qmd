@@ -30,7 +30,7 @@ IL-6 rise in non-responders.
 #| include: false
 library(tidyverse)
 library(gt)
-here::i_am("notebooks/soluble/soluble.qmd")
+here::i_am("notebooks/soluble.qmd")
 source(here::here("notebooks", "common.R"))
 source(here::here("notebooks", "synthetic_data.R"))
 

@@ -33,7 +33,7 @@ The synthetic WES data are provided as tidy tables: a MAF-like variant table
 library(tidyverse)
 library(gt)
 library(gtsummary)
-here::i_am("notebooks/ngs/wes.qmd")
+here::i_am("notebooks/wes.qmd")
 source(here::here("notebooks", "common.R"))
 source(here::here("notebooks", "synthetic_data.R"))
 

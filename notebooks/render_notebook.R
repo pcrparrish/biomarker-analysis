@@ -4,7 +4,7 @@
 #
 # Usage (run non-interactively, so the output is tagged with the git hash rather
 # than "uncommitted"):
-#   Rscript notebooks/render_notebook.R notebooks/ngs/ctdna.qmd
+#   Rscript notebooks/render_notebook.R notebooks/ctdna.qmd
 
 here::i_am("notebooks/render_notebook.R")
 source(here::here("notebooks", "common.R"))

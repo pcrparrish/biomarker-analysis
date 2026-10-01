@@ -3,14 +3,14 @@
 #           fictional oncology study of the investigational oral small-molecule
 #           KRAS G12C inhibitor "SYN-101" in advanced NSCLC. Provides a shared
 #           clinical-cohort generator plus per-assay generators (ctDNA, WES,
-#           WTS, soluble, flow) that all condition on the same latent response,
-#           so injected signals are coherent across assays.
+#           WTS, soluble, flow, IHC) that all condition on the same latent
+#           response, so injected signals are coherent across assays.
 #
 # NONE OF THIS DATA IS REAL. No real patients, no proprietary information, and
 # no association with any actual clinical trial. Each assay is returned in a
-# standard, tool-agnostic layout: tidy long tables for clinical, ctDNA, soluble
-# and flow data; a MAF-like variant table plus copy-number and sample tables for
-# WES; and gene-by-sample count / TPM matrices for WTS. Deterministic
+# standard, tool-agnostic layout: tidy long tables for clinical, ctDNA, soluble,
+# flow and IHC data; a MAF-like variant table plus copy-number and sample tables
+# for WES; and gene-by-sample count / TPM matrices for WTS. Deterministic
 # response/resistance signals are injected so the demo outputs contain
 # non-degenerate, significant hits.
 
@@ -578,3 +578,48 @@ make_synthetic_flow <- function(cohort, seed = 651) {
     select(SUBJID, ARM, response, responder, population, parent, measure,
            visit, day, value)
 }
+
+# =============================================================================
+# IHC: tumor protein expression by immunohistochemistry (tidy long table)
+# =============================================================================
+# Two biologically motivated markers for the KRAS G12C story:
+#   * PD-L1 TPS (tumor proportion score, %): baseline immune-context marker,
+#     reused from the shared cohort's pdl1_tps so it stays coherent with ADSL.
+#   * phospho-ERK (pERK) H-score (0-300): MAPK-pathway output. Higher at
+#     baseline in KRAS-mutant tumors, and it falls on treatment (C3D1) in
+#     SYN-101 responders as a pharmacodynamic marker of KRAS-MAPK inhibition.
+# Returned as one tidy long table: one row per subject / marker / visit.
+make_synthetic_ihc <- function(cohort, seed = 551) {
+  set.seed(seed)
+  adsl <- cohort$adsl
+  n <- nrow(adsl)
+
+  pdl1 <- adsl |>
+    transmute(SUBJID, ARM, response, responder,
+              marker = "PD-L1 TPS", unit = "% tumor cells",
+              visit = "Baseline", score = as.numeric(pdl1_tps))
+
+  perk <- adsl |>
+    transmute(SUBJID, ARM, response, responder, kras_state,
+              h0 = pmin(300, pmax(0, rnorm(n,
+                         if_else(kras_state != "WT", 185, 120), 38)))) |>
+    tidyr::expand_grid(visit = c("Baseline", "C3D1")) |>
+    mutate(
+      # Fraction of baseline pERK retained on treatment: strong drop in SYN-101
+      # responders, partial in SYN-101 non-responders, minimal on docetaxel.
+      retained = case_when(
+        visit == "Baseline"                      ~ 1,
+        ARM == DRUG_NAME & responder             ~ 0.42,
+        ARM == DRUG_NAME                         ~ 0.80,
+        TRUE                                     ~ 0.95
+      ),
+      score = round(pmin(300, pmax(0,
+                h0 * retained * exp(rnorm(n(), 0, 0.08))))),
+      marker = "pERK H-score", unit = "H-score"
+    ) |>
+    select(SUBJID, ARM, response, responder, marker, unit, visit, score)
+
+  bind_rows(pdl1, perk) |>
+    arrange(SUBJID, marker, visit)
+}
+

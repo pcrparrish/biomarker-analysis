@@ -1,0 +1,193 @@
+---
+title: "SYNLUNG101: Immunohistochemistry (IHC) Analysis"
+subtitle: "Synthetic NSCLC demonstration — SYN-101 (KRAS G12C inhibitor)"
+---
+
+::: callout-important
+## Synthetic data — for demonstration only
+**SYNLUNG101** is a *fictional* study of the investigational oral small-molecule
+KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
+shown here is 100% computer-generated and contains **no real patient information
+and no proprietary trial data**. Deterministic response and pharmacodynamic
+signals are injected so the demonstration outputs contain non-degenerate,
+significant findings.
+:::
+
+## Overview
+
+Tumor immunohistochemistry (IHC) is profiled for two biologically motivated
+markers in the KRAS G12C setting:
+
+- **PD-L1 TPS** (tumor proportion score, %) — baseline immune-context marker and
+  a standard NSCLC stratifier.
+- **phospho-ERK (pERK) H-score** (0–300) — MAPK-pathway output. Higher at
+  baseline in KRAS-mutant tumors, and expected to fall on treatment in SYN-101
+  responders as a **pharmacodynamic** marker of KRAS–MAPK inhibition.
+
+The analysis covers marker distributions by response, PD-L1 category prevalence,
+on-treatment pharmacodynamic change in pERK, and PFS by a baseline pERK median
+split.
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(gt)
+library(gtsummary)
+here::i_am("notebooks/ihc.qmd")
+source(here::here("notebooks", "common.R"))
+source(here::here("notebooks", "synthetic_data.R"))
+
+git_hash <- tryCatch(system("git rev-parse --short HEAD", intern = TRUE),
+                     error = function(e) "uncommitted")
+if (length(git_hash) == 0) git_hash <- "uncommitted"
+run_stamp <- paste(format(Sys.Date(), "%Y%m%d"), git_hash, sep = ".")
+
+resp_pal <- c(`Non-responder` = "#2166AC", Responder = "#B2182B", NE = "grey70")
+arm_pal <- c(`SYN-101` = "#762A83", Docetaxel = "#1B7837")
+```
+
+```{r}
+#| label: generate-data
+cohort <- make_nsclc_cohort()
+ihc <- make_synthetic_ihc(cohort) |>
+  mutate(response = factor(response,
+                           levels = c("Non-responder", "Responder", "NE")),
+         ARM = factor(ARM, levels = c("SYN-101", "Docetaxel")),
+         visit = factor(visit, levels = c("Baseline", "C3D1")),
+         marker = factor(marker, levels = c("PD-L1 TPS", "pERK H-score")))
+```
+
+## Baseline marker distribution by response
+
+```{r}
+#| label: baseline-distribution
+#| fig-width: 8
+#| fig-height: 5
+#| fig-cap: "Baseline IHC score by response, faceted by marker (free y-scale; Mann-Whitney p; N per group). PD-L1 is a tumor proportion score (%), pERK an H-score (0-300)."
+baseline <- ihc |>
+  filter(visit == "Baseline", response %in% c("Responder", "Non-responder"))
+
+assoc_p <- baseline |>
+  summarise(p = wilcox.test(score ~ response)$p.value, .by = marker)
+
+p <- baseline |>
+  ggplot(aes(response, score)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.5) +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(marker), scales = "free_y") +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.14))) +
+  geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
+            vjust = 1.6, size = 3, inherit.aes = FALSE) +
+  labs(title = "Baseline IHC marker expression by response (Mann-Whitney)",
+       x = NULL, y = "IHC score", color = "Response")
+add_count_label(p, size = 2.6) |> add_version_caption(run_stamp)
+```
+
+## PD-L1 category prevalence
+
+```{r}
+#| label: pdl1-prevalence
+#| fig-width: 7
+#| fig-height: 5
+#| fig-cap: "Baseline PD-L1 TPS category prevalence by treatment arm (<1% negative, 1-49% low, >=50% high)."
+pdl1_cat <- ihc |>
+  filter(marker == "PD-L1 TPS") |>
+  mutate(category = cut(score, breaks = c(-Inf, 1, 50, Inf),
+                        labels = c("<1%", "1-49%", ">=50%"), right = FALSE)) |>
+  summarise(n = n(), .by = c(ARM, category)) |>
+  mutate(pct = 100 * n / sum(n), .by = ARM)
+
+p <- pdl1_cat |>
+  ggplot(aes(ARM, pct, fill = category)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)),
+            position = position_stack(vjust = 0.5), size = 3) +
+  scale_fill_brewer(palette = "Blues") +
+  labs(title = "Baseline PD-L1 TPS category prevalence by arm",
+       x = "Arm", y = "% of subjects", fill = "PD-L1 TPS")
+add_version_caption(p, run_stamp)
+```
+
+## pERK pharmacodynamic change on treatment
+
+```{r}
+#| label: perk-paired
+#| fig-width: 8
+#| fig-height: 5
+#| fig-cap: "Paired pERK H-score, baseline to C3D1, per subject (thin lines) with the group median trajectory, faceted by arm and colored by response. pERK falls on treatment in SYN-101 responders."
+perk <- ihc |>
+  filter(marker == "pERK H-score", response %in% c("Responder", "Non-responder"))
+
+p <- perk |>
+  ggplot(aes(visit, score, color = response)) +
+  geom_line(aes(group = SUBJID), alpha = 0.15) +
+  stat_summary(aes(group = response), fun = median, geom = "line",
+               linewidth = 1.1, linetype = "longdash") +
+  scale_color_manual(values = resp_pal) +
+  facet_wrap(vars(ARM)) +
+  labs(title = "pERK H-score: baseline vs. C3D1 by arm and response",
+       x = "Visit", y = "pERK H-score", color = "Response")
+add_version_caption(p, run_stamp)
+```
+
+```{r}
+#| label: perk-paired-table
+perk |>
+  select(SUBJID, ARM, visit, score) |>
+  pivot_wider(names_from = visit, values_from = score) |>
+  filter(!is.na(Baseline), !is.na(C3D1)) |>
+  summarise(
+    `N pairs` = n(),
+    `Median baseline` = fmt_sig(median(Baseline)),
+    `Median C3D1` = fmt_sig(median(C3D1)),
+    `p-value` = fmt_sig(wilcox.test(C3D1, Baseline, paired = TRUE)$p.value),
+    .by = ARM
+  ) |>
+  rename(Arm = ARM) |>
+  gt() |>
+  tab_header(title = "Paired pERK H-score change (baseline vs. C3D1)",
+             subtitle = "Wilcoxon signed-rank test, by treatment arm") |>
+  add_version_caption_table(run_stamp)
+```
+
+## PFS by baseline pERK
+
+```{r}
+#| label: km-perk
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "Progression-free survival by baseline pERK H-score median split (log-rank p; log-log 95% CI)."
+pfs <- cohort$adtte |>
+  filter(PARAMCD == "PFS") |>
+  transmute(SUBJID, pfs_time = AVAL, pfs_event = 1L - CNSR)
+
+km_perk <- ihc |>
+  filter(marker == "pERK H-score", visit == "Baseline") |>
+  mutate(pERK = if_else(score >= median(score), "pERK high", "pERK low"),
+         pERK = factor(pERK, levels = c("pERK low", "pERK high"))) |>
+  select(SUBJID, pERK) |>
+  inner_join(pfs, join_by(SUBJID))
+
+fit <- survminer::surv_fit(survival::Surv(pfs_time, pfs_event) ~ pERK,
+                           data = km_perk, conf.type = "log-log")
+sp <- survminer::ggsurvplot(
+  fit, data = km_perk, palette = c("#2166AC", "#B2182B"),
+  risk.table = TRUE, pval = TRUE, xlab = "Months",
+  pval.coord = c(0.75 * max(km_perk$pfs_time), 0.95),
+  legend.title = "Baseline pERK",
+  legend.labs = levels(km_perk$pERK),
+  title = sprintf("PFS by baseline pERK H-score median split (N=%d)",
+                  nrow(km_perk))
+)
+add_version_caption_surv(sp, run_stamp)
+```
+
+## Session info
+
+```{r}
+#| label: session-info
+#| code-fold: true
+sessionInfo()
+```

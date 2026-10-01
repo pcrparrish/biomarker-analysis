@@ -27,14 +27,15 @@ across modalities.
 
 | Assay | Notebook | Highlights |
 |-------|----------|------------|
-| ctDNA | [notebooks/ngs/ctdna.qmd](notebooks/ngs/ctdna.qmd) | Longitudinal tumor fraction, molecular response, detection heatmap, PFS by molecular response, emerging resistance, ctDNA–WES concordance |
-| WES | [notebooks/ngs/wes.qmd](notebooks/ngs/wes.qmd) | Driver prevalence, oncoprint, TMB/MSI, STK11/KEAP1 co-mutation, Firth logistic forest, PFS by KRAS G12C / STK11 |
-| WTS (RNA-seq) | [notebooks/ngs/wts.qmd](notebooks/ngs/wts.qmd) | DESeq2 volcano + heatmap, Hallmark GSEA (fgsea), ssGSEA signature scores, PFS by signature |
-| Soluble | [notebooks/soluble/soluble.qmd](notebooks/soluble/soluble.qmd) | Longitudinal serum analytes, change from baseline, paired Wilcoxon, association with response |
-| Flow | [notebooks/flow/flow.qmd](notebooks/flow/flow.qmd) | Immune population trajectories, change from baseline, paired Wilcoxon, subject-level change heatmap |
+| ctDNA | [notebooks/ctdna.qmd](notebooks/ctdna.qmd) | Longitudinal tumor fraction, molecular response, detection heatmap, PFS by molecular response, emerging resistance, ctDNA–WES concordance |
+| WES | [notebooks/wes.qmd](notebooks/wes.qmd) | Driver prevalence, oncoprint, TMB/MSI, STK11/KEAP1 co-mutation, Firth logistic forest, PFS by KRAS G12C / STK11 |
+| WTS (RNA-seq) | [notebooks/wts.qmd](notebooks/wts.qmd) | DESeq2 volcano + heatmap, Hallmark GSEA (fgsea), ssGSEA signature scores, PFS by signature |
+| Soluble | [notebooks/soluble.qmd](notebooks/soluble.qmd) | Longitudinal serum analytes, change from baseline, paired Wilcoxon, association with response |
+| Flow | [notebooks/flow.qmd](notebooks/flow.qmd) | Immune population trajectories, change from baseline, paired Wilcoxon, subject-level change heatmap |
+| IHC | [notebooks/ihc.qmd](notebooks/ihc.qmd) | PD-L1 TPS and pERK H-score distributions by response, PD-L1 category prevalence, pERK pharmacodynamic change, PFS by baseline pERK |
 
 Each assay is returned in a standard, tool-agnostic layout: tidy long tables for
-clinical, ctDNA, soluble, and flow data; a MAF-like variant table plus
+clinical, ctDNA, soluble, flow, and IHC data; a MAF-like variant table plus
 copy-number and sample tables for WES; and gene-by-sample count / TPM matrices
 for WTS.
 
@@ -45,7 +46,7 @@ sidecar files are written. Render a notebook into its versioned output folder
 (`outputs/<subpath>/<date>.<git-hash>/`, or `.../uncommitted/`):
 
 ```sh
-Rscript notebooks/render_notebook.R notebooks/ngs/ctdna.qmd
+Rscript notebooks/render_notebook.R notebooks/ctdna.qmd
 ```
 
 ## Requirements
