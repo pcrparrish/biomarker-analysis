@@ -10,7 +10,8 @@ KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
 shown here is 100% computer-generated and contains **no real patient information
 and no proprietary trial data**. Deterministic response and resistance signals
 are injected so the demonstration outputs contain non-degenerate, significant
-findings.
+findings. P-values and effect estimates are illustrative only and do not represent
+clinical evidence.
 :::
 
 ## Overview
@@ -20,7 +21,7 @@ landscape and its association with response to SYN-101:
 
 - **Mutation landscape** — driver prevalence, oncoprint, tumor mutational burden
   (TMB), and MSI.
-- **Co-mutation** — STK11 / KEAP1 co-mutation in KRAS-mutant tumors.
+- **STK11 / KEAP1 prevalence** — mutation prevalence by KRAS G12C status.
 - **Association with efficacy** — Firth-penalized logistic regression of mutation
   status vs. objective response, and PFS by KRAS G12C / STK11 status.
 
@@ -111,7 +112,11 @@ p <- prev |>
   scale_fill_manual(values = arm_pal) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   labs(title = "Driver mutation prevalence by arm", x = "Gene",
-       y = "% mutated", fill = "Arm") +
+       y = "% mutated", fill = "Arm",
+       subtitle = paste(
+         "Denominator per gene:",
+         paste0(n_by_arm$ARM, " N=", n_by_arm$n_total, collapse = "; ")
+       )) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 add_version_caption(p, run_stamp)
 ```
@@ -183,8 +188,14 @@ comut <- subject_df |>
          kras = factor(kras, levels = c("KRAS G12C WT", "KRAS G12C"))) |>
   summarise(STK11 = 100 * mean(stk11_mut == "Mutant"),
             KEAP1 = 100 * mean(keap1_mut == "Mutant"),
+            n_total = n(),
             .by = kras) |>
   pivot_longer(c(STK11, KEAP1), names_to = "gene", values_to = "pct")
+
+comut_n <- comut |>
+  distinct(kras, n_total) |>
+  transmute(label = paste0(kras, " N=", n_total)) |>
+  pull(label)
 
 p <- comut |>
   ggplot(aes(gene, pct, fill = kras)) +
@@ -193,8 +204,9 @@ p <- comut |>
             position = position_dodge(width = 0.8), vjust = -0.3, size = 3) +
   scale_fill_manual(values = c(`KRAS G12C` = "#1F78B4", `KRAS G12C WT` = "grey60")) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
-  labs(title = "STK11 / KEAP1 co-mutation by KRAS G12C status",
-       x = "Co-mutated gene", y = "% mutated", fill = NULL)
+    labs(title = "STK11 and KEAP1 mutation prevalence by KRAS G12C status",
+      subtitle = paste("Group denominators:", paste(comut_n, collapse = "; ")),
+      x = "Gene", y = "% mutated", fill = NULL)
 add_version_caption(p, run_stamp)
 ```
 

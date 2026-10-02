@@ -10,7 +10,8 @@ KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
 shown here is 100% computer-generated and contains **no real patient information
 and no proprietary trial data**. Deterministic response and resistance signals
 are injected so the demonstration outputs contain non-degenerate, significant
-findings.
+findings. P-values and effect estimates are illustrative only and do not represent
+clinical evidence.
 :::
 
 ## Overview
@@ -144,6 +145,8 @@ p <- volc |>
     aes(label = gene), size = 3, max.overlaps = 20, color = "black") +
   scale_color_manual(values = c(NS = "grey70", Significant = "#E31A1C")) +
   labs(title = "Responders vs. non-responders",
+      subtitle = sprintf("Dashed lines: FDR < %g and |log2FC| > %g",
+             fdr_cutoff, lfc_cutoff),
        x = "log2 fold change (Responder / Non-responder)",
        y = expression(-log[10]~adjusted~p), color = NULL)
 add_version_caption(p, run_stamp)
@@ -249,6 +252,12 @@ ss_long <- ss |>
 pvals <- ss_long |>
   summarise(p = wilcox.test(score ~ response)$p.value, .by = signature)
 
+ss_n <- ss_long |>
+  distinct(SUBJID, response) |>
+  dplyr::count(response) |>
+  transmute(label = paste0(response, " N=", n)) |>
+  pull(label)
+
 p <- ss_long |>
   ggplot(aes(response, score)) +
   geom_boxplot(outlier.shape = NA) +
@@ -257,7 +266,8 @@ p <- ss_long |>
   facet_wrap(vars(signature), scales = "free_y") +
   geom_text(data = pvals, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
             vjust = 1.5, size = 3, inherit.aes = FALSE) +
-  labs(title = "ssGSEA signature scores by response (Mann-Whitney)",
+    labs(title = "ssGSEA signature scores by response (Mann-Whitney)",
+      subtitle = paste("Group sizes:", paste(ss_n, collapse = "; ")),
        x = NULL, y = "ssGSEA score", color = "Response")
 add_version_caption(p, run_stamp)
 ```

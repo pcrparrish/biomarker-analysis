@@ -11,6 +11,7 @@ shown here is 100% computer-generated and contains **no real patient information
 and no proprietary trial data**. Deterministic response and pharmacodynamic
 signals are injected so the demonstration outputs contain non-degenerate,
 significant findings.
+P-values and effect estimates are illustrative only and do not represent clinical evidence.
 :::
 
 ## Overview
@@ -76,12 +77,19 @@ p <- baseline |>
   geom_boxplot(outlier.shape = NA) +
   geom_jitter(aes(color = response), width = 0.2, size = 1, alpha = 0.5) +
   scale_color_manual(values = resp_pal) +
-  facet_wrap(vars(marker), scales = "free_y") +
+  facet_wrap(
+    vars(marker), scales = "free_y",
+    labeller = labeller(marker = c(
+      `PD-L1 TPS` = "PD-L1 TPS (% tumor cells)",
+      `pERK H-score` = "pERK H-score (0-300)"
+    ))
+  ) +
   scale_y_continuous(expand = expansion(mult = c(0.08, 0.2))) +
   geom_text(data = assoc_p, aes(x = 1.5, y = Inf, label = paste0("p=", fmt_sig(p))),
             vjust = 1.6, size = 3, inherit.aes = FALSE) +
   labs(title = "Baseline IHC marker expression by response (Mann-Whitney)",
-       x = NULL, y = "IHC score", color = "Response")
+      x = NULL, y = "Score (unit and range shown in panel label)",
+      color = "Response")
 add_count_label(p, size = 2.6) |> add_version_caption(run_stamp)
 ```
 
@@ -97,7 +105,7 @@ pdl1_cat <- ihc |>
   mutate(category = cut(score, breaks = c(-Inf, 1, 50, Inf),
                         labels = c("<1%", "1-49%", ">=50%"), right = FALSE)) |>
   summarise(n = n(), .by = c(ARM, category)) |>
-  mutate(pct = 100 * n / sum(n), .by = ARM)
+  mutate(n_total = sum(n), pct = 100 * n / n_total, .by = ARM)
 
 p <- pdl1_cat |>
   ggplot(aes(ARM, pct, fill = category)) +
@@ -105,6 +113,10 @@ p <- pdl1_cat |>
   geom_text(aes(label = sprintf("%.0f%%", pct)),
             position = position_stack(vjust = 0.5), size = 3) +
   scale_fill_brewer(palette = "Blues") +
+  labs(subtitle = paste(
+    "Group denominators:",
+    paste0(unique(pdl1_cat$ARM), " N=", unique(pdl1_cat$n_total), collapse = "; ")
+  )) +
   labs(title = "Baseline PD-L1 TPS category prevalence by arm",
        x = "Arm", y = "% of subjects", fill = "PD-L1 TPS")
 add_version_caption(p, run_stamp)

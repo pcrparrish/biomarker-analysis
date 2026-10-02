@@ -10,7 +10,8 @@ KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced non-small cell lung
 cancer (NSCLC). Every value shown here is 100% computer-generated and contains
 **no real patient information and no proprietary trial data**. Deterministic
 response and resistance signals are injected so the demonstration outputs contain
-non-degenerate, significant findings.
+non-degenerate, significant findings. P-values and effect estimates are
+illustrative only and do not represent clinical evidence.
 :::
 
 ## Overview
@@ -117,18 +118,23 @@ add_version_caption(p, run_stamp)
 #| label: tf-pchg
 #| fig-width: 9
 #| fig-height: 5
-#| fig-cap: "Percent change in tumor fraction from baseline. Dashed line marks a 50% molecular-response decrease."
-p <- longitudinal |>
+#| fig-cap: "Percent change in tumor fraction from baseline. Dashed line marks a 50% molecular-response decrease; values are capped at -100% and +200%."
+tf_pchg_plot <- longitudinal |>
   filter(timepoint != "Baseline", !is.na(tf_pchg)) |>
-  mutate(tf_pchg = pmin(pmax(tf_pchg, -100), 200)) |>
-  ggplot(aes(timepoint, tf_pchg, group = SUBJID, color = response)) +
+  mutate(tf_pchg_capped = pmin(pmax(tf_pchg, -100), 200))
+
+p <- tf_pchg_plot |>
+  ggplot(aes(timepoint, tf_pchg_capped, group = SUBJID, color = response)) +
   geom_hline(yintercept = c(0, -50), linetype = "dashed", color = "grey50") +
   geom_line(alpha = 0.5) +
   geom_point(size = 1.4, alpha = 0.7) +
   scale_color_manual(values = resp_pal, na.value = "grey70") +
   facet_wrap(vars(ARM), nrow = 1) +
   scale_x_discrete(expand = expansion(add = 0.25)) +
-  labs(title = "Tumor fraction change from baseline (capped -100% / +200%)",
+    labs(title = "Tumor fraction change from baseline",
+      subtitle = sprintf("%d of %d measurements capped at [-100%%, +200%%]",
+             sum(tf_pchg_plot$tf_pchg != tf_pchg_plot$tf_pchg_capped),
+             nrow(tf_pchg_plot)),
        x = "Timepoint", y = "Change from baseline (%)", color = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 add_version_caption(p, run_stamp)
@@ -188,7 +194,7 @@ add_version_caption(p, run_stamp)
 #| label: waterfall
 #| fig-width: 9
 #| fig-height: 5
-#| fig-cap: "Week 12 tumor-fraction percent change from baseline, one bar per subject, colored by RECIST response."
+#| fig-cap: "Week 12 tumor-fraction percent change from baseline, one bar per subject, colored by RECIST response. Values are capped at -100% and +200%; the subtitle reports capped and excluded counts."
 df4wf <- longitudinal |>
   filter(timepoint == "Week 12", !is.na(tf_pchg)) |>
   mutate(tf_cap = pmin(pmax(tf_pchg, -100), 200))
@@ -200,6 +206,11 @@ p <- df4wf |>
   scale_fill_manual(values = resp_pal, na.value = "grey70") +
   labs(title = sprintf("Waterfall of ctDNA tumor-fraction change at Week 12 (N=%d)",
                        nrow(df4wf)),
+    subtitle = sprintf(
+      "%d/%d values capped at [-100%%, +200%%]; %d/%d Week 12 records lack a computable change",
+      sum(df4wf$tf_pchg != df4wf$tf_cap), nrow(df4wf),
+      sum(longitudinal$timepoint == "Week 12") - nrow(df4wf),
+      sum(longitudinal$timepoint == "Week 12")),
        x = "Subject", y = "Change from baseline (%)", fill = "Response") +
   theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
 add_version_caption(p, run_stamp)

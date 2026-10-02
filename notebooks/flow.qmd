@@ -10,6 +10,7 @@ KRAS G12C inhibitor **SYN-101** versus docetaxel in advanced NSCLC. Every value
 shown here is 100% computer-generated and contains **no real patient information
 and no proprietary trial data**. Deterministic response signals are injected so
 the demonstration outputs contain non-degenerate, significant findings.
+P-values and effect estimates are illustrative only and do not represent clinical evidence.
 :::
 
 ## Overview
@@ -72,12 +73,17 @@ flow <- flow |>
 #| fig-height: 6
 #| fig-cap: "Immune population values by visit and response, faceted by population (% of parent, or absolute count)."
 p <- flow |>
+  mutate(population_label = if_else(
+    measure == "abs",
+    paste0(population, "\n(cells/uL)"),
+    paste0(population, "\n(% of ", str_remove(parent, "^% "), ")")
+  )) |>
   ggplot(aes(visit, value, fill = response)) +
   geom_boxplot(outlier.shape = NA, position = position_dodge(width = 0.8)) +
   scale_fill_manual(values = resp_pal) +
-  facet_wrap(vars(population), scales = "free_y") +
+    facet_wrap(vars(population_label), scales = "free_y") +
   labs(title = "Immune populations over time",
-       x = "Visit", y = "Value (% of parent or cells/uL)", fill = "Response") +
+      x = "Visit", y = "Value (unit shown in panel label)", fill = "Response") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 add_version_caption(p, run_stamp)
 ```

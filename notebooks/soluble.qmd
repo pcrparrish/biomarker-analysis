@@ -23,7 +23,8 @@ tumor-burden markers:
 - **Association with response** — on-treatment change by response (Mann-Whitney).
 
 Tumor-burden markers (CEA, CYFRA 21-1) and IL-8 decline in responders; HGF and
-IL-6 rise in non-responders.
+IL-6 rise in non-responders. These injected signals and their p-values are
+illustrative only and do not represent clinical evidence.
 
 ```{r}
 #| label: setup
