@@ -1,10 +1,5 @@
 # biomarker-analysis
 
-## To Do
-* fix angle on WTS expression landscape plots
-* add p-val to ^ plots?
-* add N= to ssGSEA score plots?
-
 A self-contained demonstration of oncology biomarker analyses and outputs, built
 entirely on **synthetic data**. Nothing here derives from a real clinical trial
 or contains proprietary or patient information.
