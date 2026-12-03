@@ -9,3 +9,4 @@ data
 /.quarto/
 **/*.quarto_ipynb
 TODO.txt
+outputs_old/
